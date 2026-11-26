@@ -1,0 +1,21 @@
+body { font-family: system-ui, sans-serif; max-width: 22rem; margin: 4rem auto; padding: 0 16px; }
+fieldset { border: none; margin: 0; padding: 0; }
+label { display: block; margin-bottom: 0.75rem; }
+input { display: block; box-sizing: border-box; width: 100%; margin-top: 0.25rem; padding: 0.5rem; font: inherit; }
+button { padding: 0.5rem 1rem; font: inherit; cursor: pointer; }
+button.link { padding: 0; border: none; background: none; color: #06c; text-decoration: underline; }
+.error { min-height: 1.5em; color: #b00020; }
+
+/* Signed-in view */
+[hidden] { display: none !important; }
+body.app { max-width: 64rem; margin: 1rem auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+header h1 { margin-right: auto; font-size: 1.4rem; }
+nav { display: flex; gap: 0.5rem; }
+nav button[aria-pressed="true"] { font-weight: 700; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin-top: 1rem; }
+.filters input, .filters select { width: auto; font: inherit; }
+.filters input { display: inline-block; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #ddd; text-align: left; vertical-align: top; }

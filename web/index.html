@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Redmine Agent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="app">
+  <main id="app" hidden>
+    <header>
+      <h1>Redmine Agent</h1>
+      <span>Signed in as <strong id="name"></strong></span>
+      <button type="button" id="logout">Sign out</button>
+    </header>
+
+    <nav>
+      <button type="button" data-view="projects">Projects</button>
+      <button type="button" data-view="issues">Issues</button>
+      <button type="button" data-view="time">Logged time</button>
+    </nav>
+
+    <p id="project-filter" hidden>
+      Project: <strong id="project-name"></strong>
+      <button type="button" class="link" id="clear-project">Show all projects</button>
+    </p>
+
+    <form id="issues-filters" class="filters" hidden>
+      <label>Status
+        <select name="status">
+          <option value="open">Open</option>
+          <option value="closed">Closed</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="mine" value="true"> Assigned to me</label>
+    </form>
+
+    <form id="time-filters" class="filters" hidden>
+      <label>From <input type="date" name="from"></label>
+      <label>To <input type="date" name="to"></label>
+      <label><input type="checkbox" name="mine" value="true"> Only my time</label>
+    </form>
+
+    <p id="status" role="status"></p>
+    <div class="table-wrap">
+      <table>
+        <thead id="head"></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="pager">
+      <button type="button" id="prev">Previous</button>
+      <button type="button" id="next">Next</button>
+    </p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
