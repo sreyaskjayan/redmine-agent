@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type OpenAI from "openai";
-import { llm, MODEL } from "./llm.js";
-import { createRedmineClient } from "./redmine.js";
-import { createRedmineMcpServer, WRITE_TOOLS } from "./mcp/redmine-server.js";
+import { llm, MODEL } from "./llm";
+import { createRedmineClient } from "./redmine";
+import { createRedmineMcpServer, WRITE_TOOLS } from "./mcp/redmine-server";
 
 export type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
@@ -14,14 +15,11 @@ export interface PendingAction {
   args: unknown;
 }
 
-export interface AgentResult {
-  /** Full conversation (without the system prompt). The client sends it back with the next request. */
-  messages: ChatMessage[];
-  /** Final assistant text. Absent when the run paused for confirmation. */
-  reply?: string;
-  /** Write calls that need approve/decline decisions before the run can continue. */
-  pending?: PendingAction[];
-}
+/** What a run reports while it works. Every `message` is new and belongs at the end of the conversation. */
+export type AgentEvent =
+  | { type: "message"; message: ChatMessage }
+  | { type: "delta"; text: string }
+  | { type: "pending"; actions: PendingAction[] };
 
 const MAX_STEPS = 10;
 
@@ -73,20 +71,68 @@ function parseArgs(raw: string): unknown {
   }
 }
 
+/** Write calls in `messages` that still wait for an approve/decline decision. */
+export function pendingActions(messages: ChatMessage[]): PendingAction[] {
+  return unanswered(messages).flatMap((tc) => {
+    const args = parseArgs(tc.function.arguments);
+    return WRITE_TOOLS.has(tc.function.name) && args !== undefined ? [{ id: tc.id, name: tc.function.name, args }] : [];
+  });
+}
+
+/** One streamed model turn: yields text as it arrives, then the complete assistant message. */
+async function* complete(
+  messages: ChatMessage[],
+  tools: OpenAI.Chat.Completions.ChatCompletionTool[],
+): AsyncGenerator<AgentEvent, OpenAI.Chat.Completions.ChatCompletionAssistantMessageParam> {
+  const stream = await llm.chat.completions.create({ model: MODEL, messages, tools, stream: true });
+  let content = "";
+  const calls: { id: string; name: string; args: string }[] = [];
+
+  for await (const chunk of stream) {
+    const delta = chunk.choices[0]?.delta;
+    if (!delta) continue;
+    if (delta.content) {
+      content += delta.content;
+      yield { type: "delta", text: delta.content };
+    }
+    // Tool calls arrive in fragments keyed by index; arguments are concatenated.
+    for (const tc of delta.tool_calls ?? []) {
+      const call = (calls[tc.index] ??= { id: "", name: "", args: "" });
+      if (tc.id) call.id = tc.id;
+      if (tc.function?.name && !call.name) call.name = tc.function.name;
+      if (tc.function?.arguments) call.args += tc.function.arguments;
+    }
+  }
+
+  const toolCalls = calls.filter(Boolean).map((c) => ({
+    id: c.id || `call_${randomUUID()}`, // some compatible providers omit ids
+    type: "function" as const,
+    function: { name: c.name, arguments: c.args },
+  }));
+  // Keep only portable fields; provider-specific extras can be rejected when sent back.
+  return { role: "assistant", content: content || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) };
+}
+
 /**
- * Runs the tool loop. Stateless: all state lives in `messages`.
+ * Runs the tool loop on top of `messages` (the stored conversation, without the system prompt).
+ * Yields each new message as soon as it exists, so the caller can store it, and stops early with
+ * a `pending` event when write calls need the user's decision.
  * `decisions` maps a pending write call id to approve (true) / decline (false).
  */
-export async function runAgent(opts: {
+export async function* runAgent(opts: {
   messages: ChatMessage[];
   redmineKey: string;
   decisions?: Record<string, boolean>;
-}): Promise<AgentResult> {
+}): AsyncGenerator<AgentEvent> {
   if (!MODEL) throw new Error("LLM_MODEL is not set");
   const { client, user, toolDefs, close } = await openRedmineTools(opts.redmineKey);
   const messages = [...opts.messages];
   const decisions = opts.decisions ?? {};
 
+  function add(message: ChatMessage): AgentEvent {
+    messages.push(message);
+    return { type: "message", message };
+  }
   const toolResult = (tool_call_id: string, content: string): ChatMessage => ({ role: "tool", tool_call_id, content });
 
   try {
@@ -99,36 +145,29 @@ export async function runAgent(opts: {
           const { name, arguments: raw } = tc.function;
           const args = parseArgs(raw);
           if (args === undefined) {
-            messages.push(toolResult(tc.id, "Invalid JSON in tool arguments."));
+            yield add(toolResult(tc.id, "Invalid JSON in tool arguments."));
           } else if (WRITE_TOOLS.has(name) && decisions[tc.id] === undefined) {
             awaiting.push({ id: tc.id, name, args });
           } else if (WRITE_TOOLS.has(name) && decisions[tc.id] === false) {
-            messages.push(toolResult(tc.id, "The user declined this action. Do not retry it."));
+            yield add(toolResult(tc.id, "The user declined this action. Do not retry it."));
           } else {
             const res = await client.callTool({ name, arguments: args as Record<string, unknown> });
             const text = (res.content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("\n");
-            messages.push(toolResult(tc.id, res.isError ? `Error: ${text}` : text));
+            yield add(toolResult(tc.id, res.isError ? `Error: ${text}` : text));
           }
         }
-        if (awaiting.length) return { messages, pending: awaiting };
+        if (awaiting.length) {
+          yield { type: "pending", actions: awaiting };
+          return;
+        }
         continue;
       }
 
-      const completion = await llm.chat.completions.create({
-        model: MODEL,
-        messages: [{ role: "system", content: systemPrompt(user) }, ...messages],
-        tools: toolDefs,
-      });
-      const msg = completion.choices[0].message;
-      // Keep only portable fields; provider-specific extras can be rejected when sent back.
-      messages.push({
-        role: "assistant",
-        content: msg.content,
-        ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}),
-      });
-      if (!msg.tool_calls?.length) return { messages, reply: msg.content ?? "" };
+      const msg = yield* complete([{ role: "system", content: systemPrompt(user) }, ...messages], toolDefs);
+      yield add(msg);
+      if (!msg.tool_calls?.length) return;
     }
-    return { messages, reply: "I stopped after too many steps. Please try a more specific request." };
+    yield add({ role: "assistant", content: "I stopped after too many steps. Please try a more specific request." });
   } finally {
     await close();
   }

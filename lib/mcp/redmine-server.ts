@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { RedmineError, type RedmineClient } from "../redmine.js";
+import { RedmineError, type RedmineClient } from "../redmine";
 
 const projectRef = z.union([z.string(), z.number()]).describe("Project id or identifier (slug)");
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");

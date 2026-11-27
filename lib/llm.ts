@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { config } from "./config.js";
+import { config } from "./config";
 
 // Provider-agnostic client: any OpenAI-compatible endpoint works by changing the .env values.
 export const llm = new OpenAI({

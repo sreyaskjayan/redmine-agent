@@ -1,4 +1,4 @@
-import { config } from "./config.js";
+import { config } from "./config";
 
 export class RedmineError extends Error {
   constructor(public status: number, message: string) {

@@ -1,7 +1,5 @@
-import "dotenv/config";
-
+// Next.js loads .env itself; PORT is read by `next dev` / `next start`.
 export const config = {
-  port: Number(process.env.PORT ?? 3000),
   // The session cookie is HTTPS-only unless explicitly disabled for local http development.
   cookieSecure: process.env.COOKIE_SECURE !== "false",
   llm: {
